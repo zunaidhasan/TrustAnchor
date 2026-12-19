@@ -1,0 +1,6 @@
+{
+  "name": "Auth & Blockchain Dashboard",
+  "description": "A full-stack secure authentication portal featuring real-time form validation, smart-contract monitoring, and server-side SSRF/trap prevention.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
