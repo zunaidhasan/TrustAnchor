@@ -8,8 +8,20 @@ import {
   Download,
   AlertCircle,
   ArrowLeftRight,
+  ShieldCheck,
+  AlertTriangle,
+  ShieldAlert,
+  ExternalLink,
+  Bell,
 } from 'lucide-react';
-import { BlockchainInfo, ChainType, WalletLookupResult, WatchlistItem } from '../types';
+import {
+  BlockchainInfo,
+  ChainId,
+  getChainMeta,
+  SUPPORTED_CHAINS,
+  WalletLookupResult,
+  WatchlistItem,
+} from '../types';
 import { downloadCsv } from '../utils/securityTools';
 
 interface ChainWalletViewProps {
@@ -17,15 +29,16 @@ interface ChainWalletViewProps {
   pendingItem: WatchlistItem | null;
   onClearPendingItem: () => void;
   onAddWatchItem: (item: WatchlistItem) => void;
+  onUpdateWatchItem: (item: WatchlistItem) => void;
   onDeleteWatchItem: (id: string) => void;
 }
 
-const QUICK_CONTRACTS: Array<{ label: string; chain: ChainType; address: string }> = [
-  { label: 'USDC · Ethereum', chain: 'EVM', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' },
-  { label: 'USDT · Ethereum', chain: 'EVM', address: '0xdac17f958d2ee523a2206206994597c13d831ec7' },
-  { label: 'WETH · Ethereum', chain: 'EVM', address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2' },
-  { label: 'USDC · Solana', chain: 'Solana', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' },
-  { label: 'Wrapped SOL · Solana', chain: 'Solana', address: 'So11111111111111111111111111111111111111112' },
+const REFERENCE_CONTRACTS: Array<{ label: string; chainId: ChainId; address: string }> = [
+  { label: 'USDC · Ethereum', chainId: 'ethereum', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' },
+  { label: 'USDC · Base', chainId: 'base', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' },
+  { label: 'USDC · Arbitrum', chainId: 'arbitrum', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' },
+  { label: 'USDC · Polygon', chainId: 'polygon', address: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359' },
+  { label: 'USDC · Solana', chainId: 'solana', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' },
 ];
 
 export default function ChainWalletView({
@@ -33,21 +46,25 @@ export default function ChainWalletView({
   pendingItem,
   onClearPendingItem,
   onAddWatchItem,
+  onUpdateWatchItem,
   onDeleteWatchItem,
 }: ChainWalletViewProps) {
   const [mode, setMode] = useState<'contract' | 'wallet' | 'converter'>('contract');
-  const [chain, setChain] = useState<ChainType>('EVM');
+  const [chainId, setChainId] = useState<ChainId>('ethereum');
   const [address, setAddress] = useState('0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48');
-  const [tokenFilterAddr, setTokenFilterAddr] = useState('0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48');
+  const [tokenFilterAddr, setTokenFilterAddr] = useState('');
   const [contractInfo, setContractInfo] = useState<BlockchainInfo | null>(null);
   const [walletInfo, setWalletInfo] = useState<WalletLookupResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [saveLabel, setSaveLabel] = useState('');
+  const [saveTags, setSaveTags] = useState('');
   const [saveNote, setSaveNote] = useState('');
+  const [enableAlert, setEnableAlert] = useState(false);
   const [showSaveForm, setShowSaveForm] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [watchSearch, setWatchSearch] = useState('');
+  const [checkingAlerts, setCheckingAlerts] = useState(false);
 
   // Unit converter state
   const [ethAmount, setEthAmount] = useState('1');
@@ -55,12 +72,14 @@ export default function ChainWalletView({
   const [rawTokenAmount, setRawTokenAmount] = useState('1000000');
   const [tokenDecimals, setTokenDecimals] = useState('6');
 
-  const fetchContract = async (targetChain: ChainType, targetAddress: string) => {
+  const meta = getChainMeta(chainId);
+
+  const fetchContract = async (targetChain: ChainId, targetAddress: string) => {
     setIsLoading(true);
     setError('');
     try {
       const res = await fetch(
-        `/api/blockchain/info?chain=${encodeURIComponent(targetChain)}&address=${encodeURIComponent(targetAddress.trim())}`
+        `/api/blockchain/info?chainId=${encodeURIComponent(targetChain)}&address=${encodeURIComponent(targetAddress.trim())}`
       );
       const data = await res.json();
       if (res.ok && data.success && data.data) {
@@ -77,12 +96,12 @@ export default function ChainWalletView({
     }
   };
 
-  const fetchWallet = async (targetChain: ChainType, targetAddress: string, optionalToken: string) => {
+  const fetchWallet = async (targetChain: ChainId, targetAddress: string, optionalToken: string) => {
     setIsLoading(true);
     setError('');
     try {
       const params = new URLSearchParams({
-        chain: targetChain,
+        chainId: targetChain,
         address: targetAddress.trim(),
       });
       if (optionalToken.trim()) params.set('token', optionalToken.trim());
@@ -104,14 +123,14 @@ export default function ChainWalletView({
 
   useEffect(() => {
     if (pendingItem) {
-      setChain(pendingItem.chain);
+      setChainId(pendingItem.chainId);
       setAddress(pendingItem.address);
       if (pendingItem.kind === 'wallet') {
         setMode('wallet');
-        fetchWallet(pendingItem.chain, pendingItem.address, '');
+        fetchWallet(pendingItem.chainId, pendingItem.address, '');
       } else {
         setMode('contract');
-        fetchContract(pendingItem.chain, pendingItem.address);
+        fetchContract(pendingItem.chainId, pendingItem.address);
       }
       onClearPendingItem();
     }
@@ -120,38 +139,83 @@ export default function ChainWalletView({
 
   useEffect(() => {
     if (!contractInfo && !pendingItem) {
-      fetchContract('EVM', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48');
+      fetchContract('ethereum', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleLookupSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!address.trim()) return;
-    if (mode === 'contract') {
-      fetchContract(chain, address);
-    } else if (mode === 'wallet') {
-      fetchWallet(chain, address, tokenFilterAddr);
-    }
-  };
-
   const handleSaveCurrent = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetAddr = mode === 'wallet' ? walletInfo?.address || address : contractInfo?.contractAddress || address;
+    const targetAddr =
+      mode === 'wallet'
+        ? walletInfo?.address || address
+        : contractInfo?.contractAddress || address;
     if (!targetAddr.trim() || !saveLabel.trim()) return;
+    const tags = saveTags
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 5);
     onAddWatchItem({
       id: crypto.randomUUID(),
       label: saveLabel.trim(),
-      chain,
+      chainId,
+      chain: meta.family,
       address: targetAddr.trim(),
       kind: mode === 'wallet' ? 'wallet' : 'contract',
       symbol: mode === 'wallet' ? walletInfo?.nativeSymbol : contractInfo?.symbol,
       note: saveNote.trim() || undefined,
+      tags,
+      alert: enableAlert
+        ? {
+            enabled: true,
+            condition: 'any-change',
+            lastCheckedBalance: mode === 'wallet' ? walletInfo?.nativeBalance : contractInfo?.nativeBalance,
+            lastCheckedAt: new Date().toISOString(),
+            triggered: false,
+          }
+        : undefined,
       addedAt: new Date().toISOString(),
     });
     setSaveLabel('');
+    setSaveTags('');
     setSaveNote('');
+    setEnableAlert(false);
     setShowSaveForm(false);
+  };
+
+  const handleCheckAlerts = async () => {
+    const alertItems = watchlist.filter((w) => w.alert?.enabled);
+    if (alertItems.length === 0) return;
+    setCheckingAlerts(true);
+    try {
+      for (const item of alertItems) {
+        try {
+          const res = await fetch(
+            `/api/blockchain/wallet?chainId=${encodeURIComponent(item.chainId)}&address=${encodeURIComponent(item.address)}`
+          );
+          const data = await res.json();
+          if (res.ok && data.success && data.data) {
+            const latestBal = `${data.data.nativeBalance} ${data.data.nativeSymbol}`;
+            const prevBal = item.alert?.lastCheckedBalance;
+            const changed = Boolean(prevBal && prevBal !== latestBal);
+            onUpdateWatchItem({
+              ...item,
+              alert: {
+                ...item.alert!,
+                lastCheckedBalance: latestBal,
+                lastCheckedAt: new Date().toISOString(),
+                triggered: changed,
+              },
+            });
+          }
+        } catch {
+          // Continue checking remaining alerts
+        }
+      }
+    } finally {
+      setCheckingAlerts(false);
+    }
   };
 
   const handleCopy = async (val: string, key: string) => {
@@ -170,7 +234,8 @@ export default function ChainWalletView({
     return (
       item.label.toLowerCase().includes(q) ||
       item.address.toLowerCase().includes(q) ||
-      item.chain.toLowerCase().includes(q) ||
+      item.chainId.toLowerCase().includes(q) ||
+      (item.tags || []).some((t) => t.toLowerCase().includes(q)) ||
       (item.note || '').toLowerCase().includes(q)
     );
   });
@@ -178,19 +243,26 @@ export default function ChainWalletView({
   const handleExportWatchlist = () => {
     downloadCsv(
       'trustanchor-watchlist.csv',
-      ['Label', 'Chain', 'Type', 'Symbol', 'Address', 'Note', 'Added At'],
-      filteredWatchlist.map((w) => [w.label, w.chain, w.kind, w.symbol || '', w.address, w.note || '', w.addedAt])
+      ['Label', 'Chain', 'Type', 'Symbol', 'Tags', 'Address', 'Note', 'Alert Enabled'],
+      filteredWatchlist.map((w) => [
+        w.label,
+        w.chainId,
+        w.kind,
+        w.symbol || '',
+        (w.tags || []).join('; '),
+        w.address,
+        w.note || '',
+        w.alert?.enabled ? 'Yes' : 'No',
+      ])
     );
   };
 
-  // Safe unit conversions
+  // Unit conversions
   const numEth = Number(ethAmount);
   const gweiVal = Number.isFinite(numEth) && ethAmount !== '' ? (numEth * 1e9).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—';
   const weiVal = Number.isFinite(numEth) && ethAmount !== '' ? Math.round(numEth * 1e18).toLocaleString('en-US') : '—';
-
   const numSol = Number(solAmount);
   const lamportsVal = Number.isFinite(numSol) && solAmount !== '' ? Math.round(numSol * 1e9).toLocaleString('en-US') : '—';
-
   const decInt = Math.max(0, Math.min(36, parseInt(tokenDecimals, 10) || 0));
   let formattedTokenUnit = '—';
   if (/^\d+$/.test(rawTokenAmount.trim())) {
@@ -217,7 +289,7 @@ export default function ChainWalletView({
             Chain &amp; Wallet
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Verify smart contracts before interacting, check live Ethereum or Solana wallet balances, and convert token units accurately.
+            Verify contracts and risk signals across Ethereum, Base, Arbitrum, Polygon, and Solana with RPC failover and caching.
           </p>
         </div>
 
@@ -253,27 +325,21 @@ export default function ChainWalletView({
               <ArrowLeftRight className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               <span>Ether / Gwei / Wei</span>
             </div>
-            <div>
-              <label htmlFor="eth-unit" className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">
-                ETH amount
-              </label>
-              <input
-                id="eth-unit"
-                type="number"
-                step="any"
-                value={ethAmount}
-                onChange={(e) => setEthAmount(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-            </div>
+            <input
+              type="number"
+              step="any"
+              value={ethAmount}
+              onChange={(e) => setEthAmount(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
             <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">Gwei</span>
-                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-right">{gweiVal}</span>
+                <span className="text-slate-500">Gwei</span>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{gweiVal}</span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">Wei</span>
-                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-right break-all">{weiVal}</span>
+                <span className="text-slate-500">Wei</span>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 break-all text-right">{weiVal}</span>
               </div>
             </div>
           </div>
@@ -283,24 +349,16 @@ export default function ChainWalletView({
               <ArrowLeftRight className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               <span>SOL / Lamports</span>
             </div>
-            <div>
-              <label htmlFor="sol-unit" className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">
-                SOL amount
-              </label>
-              <input
-                id="sol-unit"
-                type="number"
-                step="any"
-                value={solAmount}
-                onChange={(e) => setSolAmount(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">Lamports</span>
-                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-right break-all">{lamportsVal}</span>
-              </div>
+            <input
+              type="number"
+              step="any"
+              value={solAmount}
+              onChange={(e) => setSolAmount(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between gap-2 text-xs">
+              <span className="text-slate-500">Lamports</span>
+              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{lamportsVal}</span>
             </div>
           </div>
 
@@ -310,40 +368,24 @@ export default function ChainWalletView({
               <span>Raw token units</span>
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-2">
-                <label htmlFor="raw-token" className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">
-                  Raw integer
-                </label>
-                <input
-                  id="raw-token"
-                  type="text"
-                  value={rawTokenAmount}
-                  onChange={(e) => setRawTokenAmount(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label htmlFor="token-dec" className="block text-xs text-slate-500 dark:text-slate-400 mb-1.5">
-                  Decimals
-                </label>
-                <input
-                  id="token-dec"
-                  type="number"
-                  min={0}
-                  max={36}
-                  value={tokenDecimals}
-                  onChange={(e) => setTokenDecimals(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                />
-              </div>
+              <input
+                type="text"
+                value={rawTokenAmount}
+                onChange={(e) => setRawTokenAmount(e.target.value)}
+                className="col-span-2 px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+              <input
+                type="number"
+                min={0}
+                max={36}
+                value={tokenDecimals}
+                onChange={(e) => setTokenDecimals(e.target.value)}
+                className="px-3 py-2 rounded-lg text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
             </div>
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">Human amount</span>
-                <span className="font-mono font-semibold tabular-nums text-teal-700 dark:text-teal-400 text-right break-all">
-                  {formattedTokenUnit}
-                </span>
-              </div>
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between gap-2 text-xs">
+              <span className="text-slate-500">Human amount</span>
+              <span className="font-mono font-semibold tabular-nums text-teal-700 dark:text-teal-400">{formattedTokenUnit}</span>
             </div>
           </div>
         </div>
@@ -352,44 +394,41 @@ export default function ChainWalletView({
           {/* Query Form */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">Network</span>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {(['EVM', 'Solana'] as const).map((net) => (
-                  <button
-                    key={net}
-                    type="button"
-                    onClick={() => {
-                      setChain(net);
-                      setError('');
-                      if (mode === 'contract') {
-                        const defaultAddr =
-                          net === 'EVM'
-                            ? '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
-                            : 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-                        setAddress(defaultAddr);
-                        fetchContract(net, defaultAddr);
-                      } else {
-                        setAddress('');
-                        setTokenFilterAddr(
-                          net === 'EVM'
-                            ? '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'
-                            : 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
-                        );
-                      }
-                    }}
-                    className={`py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      chain === net
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {net === 'EVM' ? 'Ethereum' : 'Solana'}
-                  </button>
+              <label htmlFor="chain-select" className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                Network
+              </label>
+              <select
+                id="chain-select"
+                value={chainId}
+                onChange={(e) => {
+                  const next = e.target.value as ChainId;
+                  setChainId(next);
+                  setError('');
+                  const ref = REFERENCE_CONTRACTS.find((r) => r.chainId === next);
+                  if (mode === 'contract' && ref) {
+                    setAddress(ref.address);
+                    fetchContract(next, ref.address);
+                  }
+                }}
+                className="w-full px-3 py-2.5 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
+              >
+                {SUPPORTED_CHAINS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({c.nativeSymbol})
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
 
-            <form onSubmit={handleLookupSubmit} className="space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!address.trim()) return;
+                if (mode === 'contract') fetchContract(chainId, address);
+                else fetchWallet(chainId, address, tokenFilterAddr);
+              }}
+              className="space-y-4"
+            >
               <div>
                 <label htmlFor="chain-addr" className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   {mode === 'wallet' ? 'Wallet address' : 'Contract or mint address'}
@@ -399,23 +438,23 @@ export default function ChainWalletView({
                   type="text"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder={chain === 'EVM' ? '0x...' : 'Base58 address...'}
-                  className="w-full px-3 py-2.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
+                  placeholder={meta.family === 'EVM' ? '0x...' : 'Base58 address...'}
+                  className="w-full px-3 py-2.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
                 />
               </div>
 
               {mode === 'wallet' && (
                 <div>
                   <label htmlFor="optional-token" className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-                    Optional token contract to check
+                    Optional token contract
                   </label>
                   <input
                     id="optional-token"
                     type="text"
                     value={tokenFilterAddr}
                     onChange={(e) => setTokenFilterAddr(e.target.value)}
-                    placeholder="Leave blank for native balance only"
-                    className="w-full px-3 py-2.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
+                    placeholder="Leave blank for native balance"
+                    className="w-full px-3 py-2.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
                   />
                 </div>
               )}
@@ -426,37 +465,35 @@ export default function ChainWalletView({
                 className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold bg-teal-700 hover:bg-teal-800 dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-                <span>{isLoading ? 'Querying...' : mode === 'wallet' ? 'Check balance' : 'Verify address'}</span>
+                <span>{isLoading ? 'Querying...' : mode === 'wallet' ? 'Check balance' : 'Verify contract'}</span>
               </button>
             </form>
 
             {mode === 'contract' && (
-              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Reference contracts</p>
-                <div className="space-y-1">
-                  {QUICK_CONTRACTS.map((item) => (
-                    <button
-                      key={item.address}
-                      type="button"
-                      onClick={() => {
-                        setChain(item.chain);
-                        setAddress(item.address);
-                        fetchContract(item.chain, item.address);
-                      }}
-                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center justify-between gap-2"
-                    >
-                      <span className="truncate font-medium">{item.label}</span>
-                      <span className="font-mono text-slate-400 shrink-0">
-                        {item.address.slice(0, 6)}…{item.address.slice(-4)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                {REFERENCE_CONTRACTS.map((item) => (
+                  <button
+                    key={`${item.chainId}-${item.address}`}
+                    type="button"
+                    onClick={() => {
+                      setChainId(item.chainId);
+                      setAddress(item.address);
+                      fetchContract(item.chainId, item.address);
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate font-medium">{item.label}</span>
+                    <span className="font-mono text-slate-400 shrink-0">
+                      {item.address.slice(0, 6)}…{item.address.slice(-4)}
+                    </span>
+                  </button>
+                ))}
               </div>
             )}
           </div>
 
-          {/* Lookup Result Panel */}
+          {/* Result Panel */}
           <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
             {isLoading ? (
               <div className="space-y-4 animate-pulse py-6">
@@ -465,7 +502,6 @@ export default function ChainWalletView({
                   <div className="h-20 bg-slate-100 dark:bg-slate-800/60 rounded-lg" />
                   <div className="h-20 bg-slate-100 dark:bg-slate-800/60 rounded-lg" />
                 </div>
-                <div className="h-24 bg-slate-100 dark:bg-slate-800/40 rounded-lg" />
               </div>
             ) : error ? (
               <div className="py-12 text-center space-y-2">
@@ -478,7 +514,7 @@ export default function ChainWalletView({
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
                   <div className="space-y-1 min-w-0">
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {contractInfo.network} · {contractInfo.entityType} · {contractInfo.source === 'live-rpc' ? 'Live RPC' : 'Reference fallback'}
+                      {contractInfo.network} · {contractInfo.entityType} · {contractInfo.source === 'cache' ? 'Cached RPC' : contractInfo.source === 'live-rpc' ? 'Live RPC' : 'Fallback'}
                     </p>
                     <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
                       {contractInfo.name} {contractInfo.symbol ? `(${contractInfo.symbol})` : ''}
@@ -488,19 +524,20 @@ export default function ChainWalletView({
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(contractInfo.contractAddress, 'result-addr')}
+                    <a
+                      href={`${getChainMeta(contractInfo.chainId).explorerUrl}${contractInfo.contractAddress}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
                     >
-                      {copiedKey === 'result-addr' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>{copiedKey === 'result-addr' ? 'Copied' : 'Copy'}</span>
-                    </button>
+                      <span>Explorer</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
                     <button
                       type="button"
                       onClick={() => {
                         setSaveLabel(contractInfo.name);
-                        setShowSaveForm((prev) => !prev);
+                        setShowSaveForm((p) => !p);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 whitespace-nowrap"
                     >
@@ -511,34 +548,48 @@ export default function ChainWalletView({
                 </div>
 
                 {showSaveForm && (
-                  <form onSubmit={handleSaveCurrent} className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                    <div>
-                      <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">Label</label>
+                  <form onSubmit={handleSaveCurrent} className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <input
                         type="text"
                         required
                         value={saveLabel}
                         onChange={(e) => setSaveLabel(e.target.value)}
-                        placeholder="e.g. USDC Treasury"
-                        className="w-full px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        placeholder="Label"
+                        className="px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
                       />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">Note (optional)</label>
+                      <input
+                        type="text"
+                        value={saveTags}
+                        onChange={(e) => setSaveTags(e.target.value)}
+                        placeholder="Tags (comma-separated)"
+                        className="px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
+                      />
                       <input
                         type="text"
                         value={saveNote}
                         onChange={(e) => setSaveNote(e.target.value)}
-                        placeholder="Invoice payment token"
-                        className="w-full px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        placeholder="Note (optional)"
+                        className="px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
                       />
                     </div>
-                    <button
-                      type="submit"
-                      className="py-2 px-4 rounded-md text-xs font-semibold bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950 whitespace-nowrap"
-                    >
-                      Save to watchlist
-                    </button>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={enableAlert}
+                          onChange={(e) => setEnableAlert(e.target.checked)}
+                          className="accent-teal-700 dark:accent-teal-400"
+                        />
+                        <span>Flag balance changes when I check alerts</span>
+                      </label>
+                      <button
+                        type="submit"
+                        className="py-2 px-4 rounded-md text-xs font-semibold bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950"
+                      >
+                        Save to watchlist
+                      </button>
+                    </div>
                   </form>
                 )}
 
@@ -565,31 +616,67 @@ export default function ChainWalletView({
                   </div>
                 </div>
 
-                {contractInfo.additionalInfo && (
-                  <dl className="border-t border-slate-200 dark:border-slate-800 pt-4 divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                    {Object.entries(contractInfo.additionalInfo).map(([key, val]) => (
-                      <div key={key} className="py-2.5 flex justify-between gap-4">
-                        <dt className="text-slate-500 dark:text-slate-400 capitalize">
-                          {key.replace(/([A-Z])/g, ' $1')}
-                        </dt>
-                        <dd className="font-mono text-slate-900 dark:text-slate-100 text-right break-all">
-                          {String(val)}
-                        </dd>
+                {/* Automated Token Security Signals */}
+                {contractInfo.security && (
+                  <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        {contractInfo.security.summary === 'low-risk' && (
+                          <>
+                            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                            <span className="text-emerald-700 dark:text-emerald-400">Security signals: Low risk</span>
+                          </>
+                        )}
+                        {contractInfo.security.summary === 'caution' && (
+                          <>
+                            <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                            <span className="text-amber-700 dark:text-amber-400">Security signals: Caution</span>
+                          </>
+                        )}
+                        {contractInfo.security.summary === 'high-risk' && (
+                          <>
+                            <ShieldAlert className="h-4 w-4 text-red-600 dark:text-red-400" />
+                            <span className="text-red-700 dark:text-red-400">Security signals: High risk</span>
+                          </>
+                        )}
+                        {contractInfo.security.summary === 'unknown' && (
+                          <span className="text-slate-600 dark:text-slate-400">Security signals unavailable</span>
+                        )}
                       </div>
-                    ))}
-                    {contractInfo.gateway && (
-                      <div className="py-2.5 flex justify-between gap-4">
-                        <dt className="text-slate-500 dark:text-slate-400">RPC gateway</dt>
-                        <dd className="font-mono text-slate-900 dark:text-slate-100">{contractInfo.gateway}</dd>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {contractInfo.security.provider}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {contractInfo.security.headline}
+                    </p>
+
+                    {contractInfo.security.signals.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 divide-y sm:divide-y-0 divide-slate-100 dark:divide-slate-800 text-xs">
+                        {contractInfo.security.signals.map((sig) => (
+                          <div key={sig.key} className="py-2 flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800/70">
+                            <div className="min-w-0">
+                              <p className="font-medium text-slate-900 dark:text-slate-100">{sig.label}</p>
+                              <p className="text-slate-500 dark:text-slate-400 text-[11px]">{sig.detail}</p>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono font-medium whitespace-nowrap ${
+                                sig.status === 'pass'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : sig.status === 'risk'
+                                  ? 'text-red-700 dark:text-red-400'
+                                  : sig.status === 'warn'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {sig.value}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     )}
-                    <div className="py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500 dark:text-slate-400">Updated</dt>
-                      <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {new Date(contractInfo.lastUpdated).toLocaleTimeString()}
-                      </dd>
-                    </div>
-                  </dl>
+                  </div>
                 )}
               </>
             ) : mode === 'wallet' && walletInfo ? (
@@ -607,8 +694,9 @@ export default function ChainWalletView({
                   <button
                     type="button"
                     onClick={() => {
-                      setSaveLabel(`${walletInfo.nativeSymbol} Wallet`);
-                      setShowSaveForm((prev) => !prev);
+                      setSaveLabel(`${walletInfo.network} Wallet`);
+                      setEnableAlert(true);
+                      setShowSaveForm((p) => !p);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 dark:bg-teal-500 dark:hover:bg-teal-400 text-white dark:text-slate-950 whitespace-nowrap shrink-0"
                   >
@@ -618,31 +706,28 @@ export default function ChainWalletView({
                 </div>
 
                 {showSaveForm && (
-                  <form onSubmit={handleSaveCurrent} className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                    <div>
-                      <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">Label</label>
+                  <form onSubmit={handleSaveCurrent} className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
                         type="text"
                         required
                         value={saveLabel}
                         onChange={(e) => setSaveLabel(e.target.value)}
-                        className="w-full px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        className="px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
                       />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">Note</label>
                       <input
                         type="text"
-                        value={saveNote}
-                        onChange={(e) => setSaveNote(e.target.value)}
-                        className="w-full px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        value={saveTags}
+                        onChange={(e) => setSaveTags(e.target.value)}
+                        placeholder="Tags (e.g. cold, treasury)"
+                        className="px-3 py-2 rounded-md text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700"
                       />
                     </div>
                     <button
                       type="submit"
                       className="py-2 px-4 rounded-md text-xs font-semibold bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950"
                     >
-                      Save
+                      Save wallet &amp; alert rule
                     </button>
                   </form>
                 )}
@@ -653,35 +738,43 @@ export default function ChainWalletView({
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                       {walletInfo.tokenBalance} {walletInfo.tokenSymbol}
                     </p>
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 break-all mt-0.5">
-                      {walletInfo.tokenAddress}
-                    </p>
                   </div>
                 )}
               </>
             ) : (
               <div className="py-14 text-center text-sm text-slate-500 dark:text-slate-400">
-                Enter an {chain === 'EVM' ? 'Ethereum' : 'Solana'} address on the left to inspect its live on-chain state.
+                Enter an address on the left to inspect its live state and automated security signals.
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Watchlist Table */}
+      {/* Watchlist with Tags & Alerts */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
         <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Saved watchlist ({filteredWatchlist.length})
           </h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={watchSearch}
               onChange={(e) => setWatchSearch(e.target.value)}
-              placeholder="Search watchlist..."
+              placeholder="Search label, chain, or tag..."
               className="px-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
             />
+            {watchlist.some((w) => w.alert?.enabled) && (
+              <button
+                type="button"
+                onClick={handleCheckAlerts}
+                disabled={checkingAlerts}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                <span>{checkingAlerts ? 'Checking...' : 'Check alerts'}</span>
+              </button>
+            )}
             {filteredWatchlist.length > 0 && (
               <button
                 type="button"
@@ -706,8 +799,8 @@ export default function ChainWalletView({
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 text-left">
                   <th className="py-3 px-5 font-medium">Label</th>
                   <th className="py-3 px-4 font-medium">Network</th>
+                  <th className="py-3 px-4 font-medium">Tags</th>
                   <th className="py-3 px-4 font-medium">Address</th>
-                  <th className="py-3 px-4 font-medium">Note</th>
                   <th className="py-3 px-5 font-medium text-right">Actions</th>
                 </tr>
               </thead>
@@ -718,29 +811,34 @@ export default function ChainWalletView({
                       <button
                         type="button"
                         onClick={() => {
-                          setChain(item.chain);
+                          setChainId(item.chainId);
                           setAddress(item.address);
                           if (item.kind === 'wallet') {
                             setMode('wallet');
-                            fetchWallet(item.chain, item.address, '');
+                            fetchWallet(item.chainId, item.address, '');
                           } else {
                             setMode('contract');
-                            fetchContract(item.chain, item.address);
+                            fetchContract(item.chainId, item.address);
                           }
                         }}
                         className="font-medium text-slate-900 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-400"
                       >
                         {item.label}
                       </button>
+                      {item.alert?.triggered && (
+                        <span className="block text-[11px] text-amber-600 dark:text-amber-400">
+                          Balance changed: {item.alert.lastCheckedBalance}
+                        </span>
+                      )}
                     </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                      {item.chain} · {item.kind === 'wallet' ? 'Wallet' : 'Contract'}
+                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 capitalize whitespace-nowrap">
+                      {item.chainId} · {item.kind}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {(item.tags || []).length > 0 ? (item.tags || []).join(' · ') : '—'}
                     </td>
                     <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                       {item.address.slice(0, 10)}…{item.address.slice(-6)}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-500 dark:text-slate-400 max-w-xs truncate">
-                      {item.note || '—'}
                     </td>
                     <td className="py-3 px-5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">

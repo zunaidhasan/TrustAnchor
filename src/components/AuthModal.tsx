@@ -6,7 +6,7 @@ import { auditPassword } from '../utils/securityTools';
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (user: User, token?: string) => void;
+  onSuccess: (user: User, accessToken?: string, expiresIn?: number) => void;
 }
 
 export default function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
@@ -78,7 +78,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps
       if (res.ok && data.success && data.user) {
         setSuccessMsg(mode === 'login' ? 'Signed in. Syncing your workspace...' : 'Account created. Syncing your workspace...');
         setTimeout(() => {
-          onSuccess(data.user!, data.token);
+          onSuccess(data.user!, data.accessToken, data.expiresIn);
           onClose();
           setPassword('');
         }, 450);

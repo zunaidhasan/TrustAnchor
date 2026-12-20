@@ -11,9 +11,16 @@ import {
   Download,
   ExternalLink,
   RefreshCw,
+  Share2,
+  FileText,
 } from 'lucide-react';
-import { LinkInspectionResult } from '../types';
-import { downloadCsv, safeExternalHref } from '../utils/securityTools';
+import { LinkInspectionResult, PowChallenge } from '../types';
+import {
+  downloadCsv,
+  formatInspectionMarkdown,
+  safeExternalHref,
+  solvePowInBrowser,
+} from '../utils/securityTools';
 
 interface LinkInspectorViewProps {
   history: LinkInspectionResult[];
@@ -37,24 +44,75 @@ export default function LinkInspectorView({
   const [activeResult, setActiveResult] = useState<LinkInspectionResult | null>(history[0] || null);
   const [filterQuery, setFilterQuery] = useState('');
   const [riskFilter, setRiskFilter] = useState<'all' | 'low' | 'caution' | 'blocked'>('all');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [redactShare, setRedactShare] = useState(true);
+  const [shareUrl, setShareUrl] = useState('');
+  const [shareError, setShareError] = useState('');
+  const [isSharing, setIsSharing] = useState(false);
 
   const runInspection = async (target: string) => {
     const clean = target.trim();
     if (!clean) return;
     setIsScanning(true);
     setUrlInput(clean);
+    setShareUrl('');
+    setShareError('');
+
     try {
+      // Request lightweight Proof-of-Work challenge and solve locally in browser
+      let challengeHeaders: Record<string, string> = {};
+      try {
+        const chalRes = await fetch('/api/pow/challenge');
+        if (chalRes.ok) {
+          const challenge = (await chalRes.json()) as PowChallenge;
+          if (challenge.difficulty > 0) {
+            const solution = await solvePowInBrowser(challenge.nonce, challenge.difficulty);
+            challengeHeaders = {
+              'X-PoW-Challenge': challenge.challengeId,
+              'X-PoW-Nonce': solution,
+            };
+          }
+        }
+      } catch {
+        // Proceed; server will respond clearly if required
+      }
+
       const res = await fetch('/api/fetch-safe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...challengeHeaders,
+        },
         body: JSON.stringify({ url: clean }),
       });
-      const data: LinkInspectionResult = await res.json();
-      setActiveResult(data);
-      onAddResult(data);
+      const data = await res.json();
+      if (res.ok && data.id) {
+        setActiveResult(data as LinkInspectionResult);
+        onAddResult(data as LinkInspectionResult);
+      } else {
+        setActiveResult({
+          id: crypto.randomUUID(),
+          url: clean,
+          finalUrl: clean,
+          checkedAt: new Date().toISOString(),
+          safe: false,
+          riskLevel: 'caution',
+          status: res.status,
+          redirects: [],
+          securityHeaders: [],
+          threatIntel: [],
+          findings: [
+            {
+              level: 'warn',
+              label: 'Inspection unavailable',
+              detail: data.message || 'Please retry shortly.',
+            },
+          ],
+          explanation: data.message || 'Could not complete inspection.',
+        });
+      }
     } catch {
-      const fallback: LinkInspectionResult = {
+      setActiveResult({
         id: crypto.randomUUID(),
         url: clean,
         finalUrl: clean,
@@ -64,10 +122,10 @@ export default function LinkInspectorView({
         status: 500,
         redirects: [],
         securityHeaders: [],
+        threatIntel: [],
         findings: [{ level: 'warn', label: 'Network error', detail: 'Could not reach the inspection service.' }],
         explanation: 'The inspection request failed due to a network issue.',
-      };
-      setActiveResult(fallback);
+      });
     } finally {
       setIsScanning(false);
     }
@@ -81,18 +139,56 @@ export default function LinkInspectorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingUrl]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    runInspection(urlInput);
-  };
-
-  const handleCopy = async (text: string, id: string) => {
+  const handleCopy = async (text: string, key: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 1600);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1600);
     } catch {
-      // Ignore clipboard failures
+      // Ignore
+    }
+  };
+
+  const handleCopyMarkdown = () => {
+    if (!activeResult) return;
+    handleCopy(formatInspectionMarkdown(activeResult, redactShare), 'markdown');
+  };
+
+  const handleCreateShareLink = async () => {
+    if (!activeResult) return;
+    setIsSharing(true);
+    setShareError('');
+    setShareUrl('');
+    try {
+      const res = await fetch('/api/reports/share', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          report: {
+            url: activeResult.url,
+            finalUrl: activeResult.finalUrl,
+            riskLevel: activeResult.riskLevel,
+            status: activeResult.status,
+            explanation: activeResult.explanation,
+            findings: activeResult.findings,
+            threatIntel: activeResult.threatIntel || [],
+            tls: activeResult.tls,
+          },
+          redactPathAndQuery: redactShare,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.report?.id) {
+        const link = `${window.location.origin}/?report=${data.report.id}`;
+        setShareUrl(link);
+        await handleCopy(link, 'share-url');
+      } else {
+        setShareError(data.message || 'Could not create share link.');
+      }
+    } catch {
+      setShareError('Network error while creating share link.');
+    } finally {
+      setIsSharing(false);
     }
   };
 
@@ -133,21 +229,27 @@ export default function LinkInspectorView({
           Link Inspector
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Safely preview any web link through the server before visiting it. Traces redirects, checks browser security headers, and blocks private or internal network addresses.
+          Checks threat-intelligence feeds, TLS certificate validity, typosquatting, redirects, and security headers without logging full submitted URLs.
         </p>
       </div>
 
       {/* Scanner Input */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            runInspection(urlInput);
+          }}
+          className="flex flex-col sm:flex-row gap-3"
+        >
           <div className="relative flex-1">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Paste a link to inspect (e.g. https://example.com or a shortened URL)"
-              className="w-full pl-9 pr-3 py-2.5 rounded-lg text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600 dark:focus:border-teal-400"
+              placeholder="Paste any URL to check (e.g. https://ethereum.org or a shortened link)"
+              className="w-full pl-9 pr-3 py-2.5 rounded-lg text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
             />
           </div>
           <button
@@ -161,12 +263,12 @@ export default function LinkInspectorView({
         </form>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>Quick tests:</span>
+          <span>Examples:</span>
           {[
             { label: 'ethereum.org', value: 'https://ethereum.org' },
-            { label: 'JSON API', value: 'https://api.github.com' },
-            { label: 'Blocked local address', value: 'http://127.0.0.1:3000/api/auth/me' },
-            { label: 'Blocked cloud metadata', value: 'http://169.254.169.254/latest/meta-data/' },
+            { label: 'Typosquat check', value: 'https://paypa1-verify.example.com' },
+            { label: 'Blocked local IP', value: 'http://127.0.0.1:3000/api/health' },
+            { label: 'Blocked metadata IP', value: 'http://169.254.169.254/latest/meta-data/' },
           ].map((preset) => (
             <button
               key={preset.label}
@@ -180,10 +282,10 @@ export default function LinkInspectorView({
         </div>
       </div>
 
-      {/* Active Result Report */}
+      {/* Active Report */}
       {isScanning ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 animate-pulse">
-          <div className="h-5 w-48 bg-slate-200 dark:bg-slate-800 rounded" />
+          <div className="h-5 w-52 bg-slate-200 dark:bg-slate-800 rounded" />
           <div className="h-4 w-3/4 bg-slate-100 dark:bg-slate-800/70 rounded" />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
             <div className="h-12 bg-slate-100 dark:bg-slate-800/60 rounded-lg" />
@@ -194,68 +296,97 @@ export default function LinkInspectorView({
         </div>
       ) : activeResult ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
-          {/* Verdict Header */}
-          <div className="p-6 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                {activeResult.riskLevel === 'low' && (
-                  <>
-                    <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span className="text-emerald-700 dark:text-emerald-400">Low risk · Safe public destination</span>
-                  </>
-                )}
-                {activeResult.riskLevel === 'caution' && (
-                  <>
-                    <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span className="text-amber-700 dark:text-amber-400">Caution · Review findings below</span>
-                  </>
-                )}
-                {activeResult.riskLevel === 'blocked' && (
-                  <>
-                    <ShieldAlert className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0" />
-                    <span className="text-red-700 dark:text-red-400">Blocked · Unsafe or unreachable target</span>
-                  </>
+          {/* Header & Share Controls */}
+          <div className="p-6 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  {activeResult.riskLevel === 'low' && (
+                    <>
+                      <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="text-emerald-700 dark:text-emerald-400">Low risk · Verified public destination</span>
+                    </>
+                  )}
+                  {activeResult.riskLevel === 'caution' && (
+                    <>
+                      <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span className="text-amber-700 dark:text-amber-400">Caution · Review findings before clicking</span>
+                    </>
+                  )}
+                  {activeResult.riskLevel === 'blocked' && (
+                    <>
+                      <ShieldAlert className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0" />
+                      <span className="text-red-700 dark:text-red-400">Blocked · High-risk or disallowed target</span>
+                    </>
+                  )}
+                </div>
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {activeResult.explanation}
+                </p>
+                {activeResult.pageTitle && (
+                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100 pt-1">
+                    {activeResult.pageTitle}
+                  </p>
                 )}
               </div>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                {activeResult.explanation}
-              </p>
-              {activeResult.pageTitle && (
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100 pt-1">
-                  Page title: {activeResult.pageTitle}
-                </p>
-              )}
-              {activeResult.pageDescription && (
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-3xl">
-                  {activeResult.pageDescription}
-                </p>
-              )}
-            </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleCopy(activeResult.finalUrl, 'final-url')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-              >
-                {copiedId === 'final-url' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedId === 'final-url' ? 'Copied' : 'Copy URL'}</span>
-              </button>
-              {safeHref && (
-                <a
-                  href={safeHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyMarkdown}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
                 >
-                  <span>Open</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                  {copiedKey === 'markdown' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <FileText className="h-3.5 w-3.5" />}
+                  <span>{copiedKey === 'markdown' ? 'Copied MD' : 'Copy report'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateShareLink}
+                  disabled={isSharing}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  <span>{isSharing ? 'Sharing...' : 'Share (24h)'}</span>
+                </button>
+                {safeHref && (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <span>Open</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={redactShare}
+                  onChange={(e) => setRedactShare(e.target.checked)}
+                  className="accent-teal-700 dark:accent-teal-400"
+                />
+                <span>Redact URL path &amp; query params in copied/shared reports</span>
+              </label>
+              {shareUrl && (
+                <button
+                  type="button"
+                  onClick={() => handleCopy(shareUrl, 'share-url')}
+                  className="inline-flex items-center gap-1 font-mono text-teal-700 dark:text-teal-400 hover:underline"
+                >
+                  {copiedKey === 'share-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedKey === 'share-url' ? 'Share link copied' : shareUrl}</span>
+                </button>
               )}
+              {shareError && <span className="text-red-600 dark:text-red-400">{shareError}</span>}
             </div>
           </div>
 
-          {/* Key Metadata Grid */}
+          {/* Core Metrics */}
           <div className="p-6 grid grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
             <div>
               <p className="text-xs text-slate-500 dark:text-slate-400">HTTP Status</p>
@@ -266,7 +397,7 @@ export default function LinkInspectorView({
             <div>
               <p className="text-xs text-slate-500 dark:text-slate-400">Resolved IP</p>
               <p className="mt-1 font-mono tabular-nums text-slate-900 dark:text-slate-100 break-all">
-                {activeResult.resolvedIp || 'Unresolved / Blocked'}
+                {activeResult.resolvedIp || 'Blocked / None'}
               </p>
             </div>
             <div>
@@ -276,17 +407,21 @@ export default function LinkInspectorView({
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Content type</p>
-              <p className="mt-1 font-mono text-xs text-slate-900 dark:text-slate-100 truncate">
-                {activeResult.contentType ? activeResult.contentType.split(';')[0] : '—'}
+              <p className="text-xs text-slate-500 dark:text-slate-400">TLS certificate</p>
+              <p className="mt-1 font-medium text-slate-900 dark:text-slate-100">
+                {activeResult.tls
+                  ? activeResult.tls.valid
+                    ? `Valid · ${activeResult.tls.daysRemaining ?? '?'}d left`
+                    : 'Issue detected'
+                  : 'Not HTTPS / N/A'}
               </p>
             </div>
           </div>
 
-          {/* Risk Findings & Security Headers */}
+          {/* Safety Findings & Threat Intelligence */}
           <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-8">
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Safety checks</h3>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Safety findings</h3>
               <ul className="space-y-2.5">
                 {activeResult.findings.map((finding, idx) => (
                   <li key={`${finding.label}-${idx}`} className="flex items-start gap-2.5 text-sm">
@@ -296,6 +431,11 @@ export default function LinkInspectorView({
                     <div className="min-w-0">
                       <p className="font-medium text-slate-900 dark:text-slate-100">{finding.label}</p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">{finding.detail}</p>
+                      {finding.technical && (
+                        <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 mt-0.5">
+                          {finding.technical}
+                        </p>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -303,27 +443,35 @@ export default function LinkInspectorView({
             </div>
 
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Security headers</h3>
-              {activeResult.securityHeaders.length === 0 ? (
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Threat intelligence feeds</h3>
+              {(activeResult.threatIntel || []).length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No HTTP response headers available because the request was blocked or timed out.
+                  External threat feeds were skipped because this link was blocked locally before fetching.
                 </p>
               ) : (
-                <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {activeResult.securityHeaders.map((hdr) => (
-                    <li key={hdr.headerKey} className="py-2.5 flex items-start justify-between gap-4 text-xs">
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                  {activeResult.threatIntel.map((check) => (
+                    <li key={check.provider} className="py-2.5 flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <p className="font-medium text-slate-900 dark:text-slate-100">{hdr.name}</p>
-                        <p className="text-slate-500 dark:text-slate-400 mt-0.5">{hdr.advice}</p>
+                        <p className="font-medium text-slate-900 dark:text-slate-100">{check.provider}</p>
+                        <p className="text-slate-500 dark:text-slate-400 mt-0.5">{check.detail}</p>
                       </div>
                       <span
                         className={`shrink-0 font-medium whitespace-nowrap ${
-                          hdr.present
+                          check.status === 'clean'
                             ? 'text-emerald-700 dark:text-emerald-400'
+                            : check.status === 'flagged'
+                            ? 'text-red-700 dark:text-red-400'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {hdr.present ? 'Present' : 'Missing'}
+                        {check.status === 'clean'
+                          ? 'Clean'
+                          : check.status === 'flagged'
+                          ? 'Flagged'
+                          : check.status === 'not-configured'
+                          ? 'Optional'
+                          : 'Unavailable'}
                       </span>
                     </li>
                   ))}
@@ -332,42 +480,71 @@ export default function LinkInspectorView({
             </div>
           </div>
 
-          {/* Redirect Trace */}
-          {activeResult.redirects.length > 0 && (
-            <div className="p-6 space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Redirect path</h3>
-              <div className="space-y-1.5 text-xs font-mono">
-                {activeResult.redirects.map((hop, idx) => (
-                  <div key={`${hop.url}-${idx}`} className="flex items-center gap-2 text-slate-600 dark:text-slate-400 break-all">
-                    <span className="tabular-nums text-slate-400">{hop.status}</span>
-                    <ArrowRight className="h-3 w-3 shrink-0" />
-                    <span>{hop.url}</span>
-                  </div>
-                ))}
-                <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-medium break-all">
-                  <span className="tabular-nums text-teal-700 dark:text-teal-400">{activeResult.status}</span>
-                  <ArrowRight className="h-3 w-3 shrink-0" />
-                  <span>{activeResult.finalUrl}</span>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* Progressive Disclosure for Technical Details */}
+          <details className="p-6 group">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-900 dark:text-slate-100 list-none flex items-center justify-between">
+              <span>Technical details (headers, TLS, redirects, preview)</span>
+              <span className="text-xs font-normal text-teal-700 dark:text-teal-400 group-open:hidden">Expand</span>
+              <span className="text-xs font-normal text-slate-400 hidden group-open:inline">Hide</span>
+            </summary>
 
-          {/* Safe Payload Preview */}
-          {activeResult.safe && activeResult.data !== undefined && (
-            <div className="p-6 space-y-2">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Sanitized response preview</h3>
-              <pre className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-56">
-                {JSON.stringify(activeResult.data, null, 2)}
-              </pre>
+            <div className="mt-5 space-y-6">
+              {activeResult.tls && activeResult.tls.valid && (
+                <div className="text-xs space-y-1">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">Certificate</p>
+                  <p className="text-slate-500 dark:text-slate-400 font-mono">
+                    Issuer: {activeResult.tls.issuer || 'Unknown'} · Protocol: {activeResult.tls.protocol || 'TLS'} · Expires: {activeResult.tls.validTo || '—'}
+                  </p>
+                </div>
+              )}
+
+              {activeResult.securityHeaders.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">HTTP security headers</p>
+                  <ul className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                    {activeResult.securityHeaders.map((hdr) => (
+                      <li key={hdr.headerKey} className="py-2 flex items-start justify-between gap-4">
+                        <span className="text-slate-700 dark:text-slate-300">{hdr.name}</span>
+                        <span className={hdr.present ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-slate-500'}>
+                          {hdr.present ? 'Present' : 'Missing'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {activeResult.redirects.length > 0 && (
+                <div className="space-y-1.5 text-xs font-mono">
+                  <p className="font-sans font-semibold text-slate-900 dark:text-slate-100">Redirect path</p>
+                  {activeResult.redirects.map((hop, idx) => (
+                    <div key={`${hop.url}-${idx}`} className="flex items-center gap-2 text-slate-500 break-all">
+                      <span>{hop.status}</span>
+                      <ArrowRight className="h-3 w-3 shrink-0" />
+                      <span>{hop.url}</span>
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 break-all">
+                    <span>{activeResult.status}</span>
+                    <ArrowRight className="h-3 w-3 shrink-0" />
+                    <span>{activeResult.finalUrl}</span>
+                  </div>
+                </div>
+              )}
+
+              {activeResult.data !== undefined && (
+                <pre className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-56">
+                  {JSON.stringify(activeResult.data, null, 2)}
+                </pre>
+              )}
             </div>
-          )}
+          </details>
         </div>
       ) : (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
           <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Ready to inspect a link</p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Enter a website URL, API endpoint, or shortened link above to check where it leads safely.
+            Paste a link above to check redirects, TLS certificate health, and public phishing feeds.
           </p>
         </div>
       )}
@@ -426,7 +603,7 @@ export default function LinkInspectorView({
 
         {filteredHistory.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-            {history.length === 0 ? 'Your link inspection history will appear here.' : 'No checks match your current filter.'}
+            {history.length === 0 ? 'Your inspection history stays local to your browser unless you sign in to sync.' : 'No checks match your current filter.'}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -442,10 +619,7 @@ export default function LinkInspectorView({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {filteredHistory.map((item) => (
-                  <tr
-                    key={item.id}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                  >
+                  <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                     <td className="py-3 px-5 max-w-xs">
                       <button
                         type="button"

@@ -1,0 +1,13 @@
+services:
+  trustanchor:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    volumes:
+      - trustanchor_data:/app/.data
+    restart: unless-stopped
+
+volumes:
+  trustanchor_data:

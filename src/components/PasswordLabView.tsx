@@ -93,7 +93,7 @@ export default function PasswordLabView() {
             Password Lab
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Runs strictly inside your browser. Nothing you generate, check, or compare here ever leaves your device.
+            Generated with <code className="font-mono text-xs">crypto.getRandomValues()</code> strictly in your browser — never leaves your device and works offline.
           </p>
         </div>
 

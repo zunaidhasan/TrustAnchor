@@ -9,9 +9,11 @@ import {
   AlertTriangle,
   ShieldAlert,
   Search,
+  X,
 } from 'lucide-react';
 import { NavSection, WatchlistItem, LinkInspectionResult, ChecklistItemState } from '../types';
 import { DEFAULT_CHECKLIST_ITEMS } from '../utils/securityTools';
+import { dismissOnboarding, isOnboardingDismissed } from '../utils/storage';
 
 interface OverviewViewProps {
   watchlist: WatchlistItem[];
@@ -31,6 +33,7 @@ export default function OverviewView({
   onInspectWatchItem,
 }: OverviewViewProps) {
   const [quickUrl, setQuickUrl] = useState('');
+  const [showOnboarding, setShowOnboarding] = useState(() => !isOnboardingDismissed());
 
   const completedChecklist = DEFAULT_CHECKLIST_ITEMS.filter(
     (item) => checklist.find((c) => c.id === item.id)?.done
@@ -53,7 +56,7 @@ export default function OverviewView({
             Everyday safety &amp; crypto workspace
           </h1>
           <p className="mt-1.5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-            Check suspicious links before opening them, verify Ethereum and Solana contracts, generate strong passwords locally, and clean tracking URLs.
+            Check suspicious links with live threat feeds, verify contracts across 5 blockchains, generate passwords strictly in your browser, and strip tracking links.
           </p>
         </div>
 
@@ -81,6 +84,38 @@ export default function OverviewView({
         </form>
       </section>
 
+      {/* Dismissible Onboarding Guide */}
+      {showOnboarding && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex items-start justify-between gap-4">
+          <div className="space-y-1.5 text-sm">
+            <h2 className="font-semibold text-slate-900 dark:text-slate-100">
+              Why this is safer than pasting into a random site
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-3xl">
+              Passwords, JWTs, address checks, and URL cleaning run 100% locally in your browser (even offline once installed). Server link checks redact full URLs from logs, block internal/metadata addresses across redirects, pin DNS, and never execute remote scripts.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('privacy')}
+              className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline pt-1"
+            >
+              Read what leaves your browser
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              dismissOnboarding();
+              setShowOnboarding(false);
+            }}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            aria-label="Dismiss privacy guide"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </section>
+      )}
+
       {/* Summary Metrics Row */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
@@ -88,7 +123,7 @@ export default function OverviewView({
           <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
             {watchlist.length}
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Contracts &amp; wallets</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">5 chains supported</p>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
@@ -96,9 +131,7 @@ export default function OverviewView({
           <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
             {linkHistory.length}
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {blockedCount} blocked
-          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{blockedCount} blocked</p>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
@@ -114,7 +147,7 @@ export default function OverviewView({
           <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-teal-700 dark:text-teal-400">
             100%
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Passwords &amp; JWT stay on device</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Offline-ready local tools</p>
         </div>
       </section>
 
@@ -127,25 +160,25 @@ export default function OverviewView({
               id: 'links' as NavSection,
               icon: Link2,
               title: 'Link Inspector',
-              desc: 'Trace redirects, check security headers, and block private-network traps.',
+              desc: 'Threat feeds, TLS checks, typosquat detection, and safe redirect tracing.',
             },
             {
               id: 'chain' as NavSection,
               icon: Coins,
               title: 'Chain & Wallet',
-              desc: 'Verify live ERC-20 and SPL contracts, check wallet balances, and convert units.',
+              desc: 'Ethereum, Base, Arbitrum, Polygon, and Solana contracts with risk signals.',
             },
             {
               id: 'passwords' as NavSection,
               icon: KeyRound,
               title: 'Password Lab',
-              desc: 'Generate passwords or passphrases, audit strength, and compare addresses.',
+              desc: 'Client-only CSPRNG passwords, passphrases, auditor, and SHA-256 diff tool.',
             },
             {
               id: 'tools' as NavSection,
               icon: Wrench,
               title: 'Quick Tools',
-              desc: 'Strip tracking parameters, decode JWTs locally, and track security habits.',
+              desc: 'Recursive tracking cleaner, local JWT decoder, and security checklist.',
             },
           ].map((tool) => {
             const Icon = tool.icon;
@@ -175,7 +208,7 @@ export default function OverviewView({
         </div>
       </section>
 
-      {/* Two-Column Recent Activity & Watchlist */}
+      {/* Recent Activity & Watchlist */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl flex flex-col">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
@@ -191,7 +224,7 @@ export default function OverviewView({
           {linkHistory.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400 flex-1 flex flex-col items-center justify-center">
               <p>No links checked yet.</p>
-              <p className="mt-1 text-xs">Paste a link above to see its redirect path and security headers.</p>
+              <p className="mt-1 text-xs">Paste a link above to inspect its redirects, TLS cert, and threat feeds.</p>
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -267,11 +300,11 @@ export default function OverviewView({
                       {item.label}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate mt-0.5">
-                      {item.address.slice(0, 10)}...{item.address.slice(-6)}
+                      {item.address.slice(0, 10)}…{item.address.slice(-6)}
                     </p>
                   </div>
-                  <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                    {item.chain} · {item.kind === 'wallet' ? 'Wallet' : 'Contract'}
+                  <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400 capitalize whitespace-nowrap">
+                    {item.chainId} · {item.kind}
                   </span>
                 </button>
               ))}

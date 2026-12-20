@@ -5,6 +5,7 @@ import {
   Coins,
   KeyRound,
   Wrench,
+  FileLock2,
   Sun,
   Moon,
   LogOut,
@@ -14,6 +15,8 @@ import {
   Shield,
 } from 'lucide-react';
 import { NavSection, User } from '../types';
+import PWAInstallButton from './PWAInstallButton';
+import OfflineIndicator from './OfflineIndicator';
 
 interface SidebarLayoutProps {
   activeSection: NavSection;
@@ -33,6 +36,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ElementType 
   { id: 'chain', label: 'Chain & Wallet', icon: Coins },
   { id: 'passwords', label: 'Password Lab', icon: KeyRound },
   { id: 'tools', label: 'Quick Tools', icon: Wrench },
+  { id: 'privacy', label: 'Trust & Privacy', icon: FileLock2 },
 ];
 
 const SECTION_LABELS: Record<NavSection, string> = {
@@ -41,6 +45,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   chain: 'Chain & Wallet',
   passwords: 'Password Lab',
   tools: 'Quick Tools',
+  privacy: 'Trust & Privacy',
 };
 
 export default function SidebarLayout({
@@ -101,36 +106,39 @@ export default function SidebarLayout({
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 space-y-2">
-          <p className="font-medium text-slate-700 dark:text-slate-300">
-            {user ? user.name : 'Guest workspace'}
-          </p>
-          <p>
-            {user
-              ? syncState === 'syncing'
-                ? 'Syncing account data'
-                : 'Saved to your account'
-              : 'Saved on this browser'}
-          </p>
-          {user ? (
-            <button
-              type="button"
-              onClick={onLogout}
-              className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign out</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>Sign in to sync</span>
-            </button>
-          )}
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <PWAInstallButton />
+          <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1">
+            <p className="font-medium text-slate-700 dark:text-slate-300">
+              {user ? user.name : 'Guest workspace'}
+            </p>
+            <p>
+              {user
+                ? syncState === 'syncing'
+                  ? 'Syncing account data'
+                  : 'Saved to your account'
+                : 'Saved on this browser'}
+            </p>
+            {user ? (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="pt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="pt-1 inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Sign in to sync</span>
+              </button>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -180,7 +188,8 @@ export default function SidebarLayout({
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800">
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <PWAInstallButton />
               {user ? (
                 <button
                   type="button"
@@ -272,6 +281,8 @@ export default function SidebarLayout({
           <div className="max-w-[1200px] mx-auto animate-fade-in">{children}</div>
         </main>
       </div>
+
+      <OfflineIndicator />
     </div>
   );
 }

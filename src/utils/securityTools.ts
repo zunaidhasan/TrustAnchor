@@ -168,54 +168,143 @@ export function generatePassphrase(wordCount: number, separator: string, include
   return words.join(separator);
 }
 
-// URL Tracking Parameter Cleaner
+// URL Tracking Parameter Cleaner (supports recursive unwrapping of nested redirect links)
 const TRACKING_EXACT = new Set([
   'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'yclid', 'ttclid', 'twclid',
-  'mc_cid', 'mc_eid', 'igshid', 'si', 'spm', 'ref', 'ref_', 'feature', 'mkt_tok',
-  'hsenc', 'hsmi', '_hsenc', '_hsmi', '_ga', '_gl', 's', 't', 'ck_subscriber_id',
+  'mc_cid', 'mc_eid', 'igshid', 'igsh', 'si', 'spm', 'ref', 'ref_', 'feature', 'mkt_tok',
+  'hsenc', 'hsmi', '_hsenc', '_hsmi', '_ga', '_gl', 's', 't', 'ck_subscriber_id', 'vero_id',
+  'oly_anon_id', 'oly_enc_id', 'rb_clickid', 'wickedid', 'srsltid',
 ]);
+
+const NESTED_REDIRECT_KEYS = ['url', 'u', 'redirect', 'redirect_url', 'target', 'dest', 'destination', 'goto', 'next'];
 
 export function cleanTrackingUrl(rawInput: string): {
   valid: boolean;
   original: string;
   cleaned: string;
   removed: string[];
+  unwrapped: boolean;
   error?: string;
 } {
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    return { valid: false, original: '', cleaned: '', removed: [], error: 'Paste a URL to clean.' };
+    return { valid: false, original: '', cleaned: '', removed: [], unwrapped: false, error: 'Paste a URL to clean.' };
   }
-  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let current = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const removed: string[] = [];
+  let unwrapped = false;
+
   try {
-    const url = new URL(normalized);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return { valid: false, original: trimmed, cleaned: '', removed: [], error: 'Only http:// and https:// URLs are supported.' };
+    // Recursively unwrap up to 3 layers of nested redirect parameters (e.g., l.facebook.com/l.php?u=...)
+    for (let depth = 0; depth < 3; depth++) {
+      const url = new URL(current);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return { valid: false, original: trimmed, cleaned: '', removed: [], unwrapped: false, error: 'Only http:// and https:// URLs are supported.' };
+      }
+
+      let foundNested = false;
+      for (const key of NESTED_REDIRECT_KEYS) {
+        const val = url.searchParams.get(key);
+        if (val && /^https?:\/\//i.test(val)) {
+          removed.push(`wrapper:${url.hostname}?${key}=`);
+          current = val;
+          unwrapped = true;
+          foundNested = true;
+          break;
+        }
+      }
+      if (!foundNested) break;
     }
-    const removed: string[] = [];
-    for (const key of Array.from(url.searchParams.keys())) {
+
+    const finalUrl = new URL(current);
+    if (finalUrl.protocol !== 'http:' && finalUrl.protocol !== 'https:') {
+      return { valid: false, original: trimmed, cleaned: '', removed: [], unwrapped, error: 'Only http:// and https:// URLs are supported.' };
+    }
+
+    for (const key of Array.from(finalUrl.searchParams.keys())) {
       const lower = key.toLowerCase();
-      if (lower.startsWith('utm_') || lower.startsWith('hsa_') || TRACKING_EXACT.has(lower)) {
+      if (
+        lower.startsWith('utm_') ||
+        lower.startsWith('hsa_') ||
+        lower.startsWith('pk_') ||
+        lower.startsWith('mtm_') ||
+        TRACKING_EXACT.has(lower)
+      ) {
         removed.push(key);
-        url.searchParams.delete(key);
+        finalUrl.searchParams.delete(key);
       }
     }
-    // Amazon clean path shorthand (/dp/ASIN)
-    if (/(^|\.)amazon\./i.test(url.hostname)) {
-      const asinMatch = url.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i);
+
+    if (/(^|\.)amazon\./i.test(finalUrl.hostname)) {
+      const asinMatch = finalUrl.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i);
       if (asinMatch) {
-        url.pathname = `/dp/${asinMatch[1]}`;
+        finalUrl.pathname = `/dp/${asinMatch[1]}`;
       }
     }
+
     return {
       valid: true,
       original: trimmed,
-      cleaned: url.toString(),
+      cleaned: finalUrl.toString(),
       removed,
+      unwrapped,
     };
   } catch {
-    return { valid: false, original: trimmed, cleaned: '', removed: [], error: 'Could not parse that link.' };
+    return { valid: false, original: trimmed, cleaned: '', removed: [], unwrapped: false, error: 'Could not parse that link.' };
   }
+}
+
+export async function solvePowInBrowser(nonce: string, difficulty: number): Promise<string> {
+  if (difficulty <= 0) return '0';
+  const prefix = '0'.repeat(difficulty);
+  const enc = new TextEncoder();
+  for (let i = 0; i < 250_000; i++) {
+    const candidate = i.toString(36);
+    const buf = await crypto.subtle.digest('SHA-256', enc.encode(`${nonce}:${candidate}`));
+    const hex = Array.from(new Uint8Array(buf.slice(0, Math.ceil(difficulty / 2) + 1)))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    if (hex.startsWith(prefix)) return candidate;
+  }
+  return '0';
+}
+
+export function formatInspectionMarkdown(result: {
+  url: string;
+  finalUrl: string;
+  riskLevel: string;
+  status: number;
+  resolvedIp?: string;
+  explanation: string;
+  findings: Array<{ level: string; label: string; detail: string }>;
+  threatIntel?: Array<{ provider: string; status: string; detail: string }>;
+}, redact = true): string {
+  let displayUrl = result.finalUrl;
+  if (redact) {
+    try {
+      const u = new URL(result.finalUrl);
+      displayUrl = `${u.protocol}//${u.hostname}/[redacted]`;
+    } catch {
+      displayUrl = '[redacted]';
+    }
+  }
+  const lines = [
+    `# TrustAnchor Link Report`,
+    `- **Target:** ${displayUrl}`,
+    `- **Verdict:** ${result.riskLevel.toUpperCase()}`,
+    `- **HTTP Status:** ${result.status || '—'}`,
+    `- **Summary:** ${result.explanation}`,
+    '',
+    '## Safety Findings',
+    ...result.findings.map((f) => `- [${f.level.toUpperCase()}] **${f.label}** — ${f.detail}`),
+  ];
+  if (result.threatIntel && result.threatIntel.length > 0) {
+    lines.push('', '## Threat Intelligence');
+    result.threatIntel.forEach((t) => {
+      lines.push(`- **${t.provider}:** ${t.status} — ${t.detail}`);
+    });
+  }
+  return lines.join('\n');
 }
 
 // Local JWT Decoder (strictly client-side, never uploaded)

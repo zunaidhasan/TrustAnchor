@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Check, CheckCircle2, Circle, RotateCcw } from 'lucide-react';
+import { Copy, Check, CheckCircle2, Circle, RotateCcw, ArrowRight } from 'lucide-react';
 import { ChecklistItemState } from '../types';
 import {
   cleanTrackingUrl,
@@ -11,15 +11,17 @@ interface QuickToolsViewProps {
   checklist: ChecklistItemState[];
   onToggleChecklistItem: (id: string) => void;
   onResetChecklist: () => void;
+  onInspectUrl: (url: string) => void;
 }
 
 export default function QuickToolsView({
   checklist,
   onToggleChecklistItem,
   onResetChecklist,
+  onInspectUrl,
 }: QuickToolsViewProps) {
   const [rawUrl, setRawUrl] = useState(
-    'https://www.example.com/article?utm_source=newsletter&utm_medium=email&fbclid=IwAR123456&id=42'
+    'https://l.example.net/redirect?u=https%3A%2F%2Fwww.example.com%2Farticle%3Futm_source%3Dnewsletter%26fbclid%3DIwAR123456%26id%3D42'
   );
   const [copiedClean, setCopiedClean] = useState(false);
   const [jwtInput, setJwtInput] = useState('');
@@ -50,19 +52,19 @@ export default function QuickToolsView({
           Quick Tools
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Clean messy links before sharing, inspect JWT tokens privately in your browser, and keep up with everyday security habits.
+          Recursively unwrap and clean tracking links, inspect JWT tokens offline in your browser, and track personal security habits.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Link Tracking Cleaner */}
+        {/* Recursive Link Tracking Cleaner */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Tracking parameter cleaner
+              Recursive tracking link cleaner
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Strips <code className="font-mono">utm_*</code>, <code className="font-mono">fbclid</code>, <code className="font-mono">gclid</code>, <code className="font-mono">si</code>, and Amazon referral clutter before you share a link.
+              Unwraps nested redirect wrappers (e.g. <code className="font-mono">?u=</code>, <code className="font-mono">?redirect=</code>) and removes <code className="font-mono">utm_*</code>, <code className="font-mono">fbclid</code>, <code className="font-mono">gclid</code>, <code className="font-mono">igsh</code>, and <code className="font-mono">si</code>.
             </p>
           </div>
 
@@ -70,32 +72,43 @@ export default function QuickToolsView({
             rows={3}
             value={rawUrl}
             onChange={(e) => setRawUrl(e.target.value)}
-            placeholder="Paste a messy URL..."
+            placeholder="Paste a messy or wrapped URL..."
             className="w-full px-3 py-2.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
           />
 
           {cleaned.valid ? (
             <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-slate-600 dark:text-slate-400">
+                  {cleaned.unwrapped ? 'Unwrapped nested link · ' : ''}
                   {cleaned.removed.length > 0
-                    ? `Removed ${cleaned.removed.length} tracking parameter${cleaned.removed.length > 1 ? 's' : ''}`
-                    : 'No tracking parameters found'}
+                    ? `Removed ${cleaned.removed.length} item${cleaned.removed.length > 1 ? 's' : ''}`
+                    : 'Already clean'}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleCopyClean}
-                  className="inline-flex items-center gap-1.5 text-teal-700 dark:text-teal-400 font-semibold whitespace-nowrap"
-                >
-                  {copiedClean ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copiedClean ? 'Copied' : 'Copy clean link'}</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleCopyClean}
+                    className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 font-semibold whitespace-nowrap"
+                  >
+                    {copiedClean ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedClean ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onInspectUrl(cleaned.cleaned)}
+                    className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-400 font-medium whitespace-nowrap"
+                  >
+                    <span>Inspect</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
               <p className="text-xs font-mono text-slate-900 dark:text-slate-100 break-all select-all">
                 {cleaned.cleaned}
               </p>
               {cleaned.removed.length > 0 && (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400 break-all">
                   Stripped: {cleaned.removed.join(', ')}
                 </p>
               )}
@@ -112,7 +125,7 @@ export default function QuickToolsView({
               JWT inspector (local only)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Decode token claims and check expiration times without pasting secrets into third-party websites.
+              Decode token claims and check expiration dates offline without pasting secrets into third-party sites.
             </p>
           </div>
 
